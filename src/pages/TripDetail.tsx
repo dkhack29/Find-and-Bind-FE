@@ -6,11 +6,21 @@ import { useAppContext } from '../context/AppContext';
 import { cn } from '../App';
 import ItineraryDetailModal from '../components/planner/ItineraryDetailModal';
 import { itineraryService } from '@/services/itinerary/itineraryApi';
+import { buildItineraryPayload } from '@/services/itinerary/itineraryMapper';
 
 export default function TripDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { trips, lamportEvents, syncLamportEvents, togglePublishTrip, showToast, addActivityToTrip, deleteActivityFromTrip } = useAppContext();
+  const {
+    trips,
+    places,
+    loadTripDetail,
+    updateTrip,
+    syncLamportEvents,
+    togglePublishTrip,
+    showToast,
+    addActivityToTrip,
+  } = useAppContext();
   
   const [isGuideMode, setIsGuideMode] = useState(false);
   const [showIncident, setShowIncident] = useState(false);
@@ -51,7 +61,62 @@ export default function TripDetail() {
     setTouchStartX(null);
   };
 
-  const trip = trips.find(t => t.id === Number(id)) || trips[0];
+  const tripIdNum = Number(id);
+  const trip = trips.find(t => t.id === tripIdNum) || trips[0];
+
+  useEffect(() => {
+    if (tripIdNum && !isNaN(tripIdNum)) {
+      loadTripDetail(tripIdNum).catch(err => console.warn('Load trip detail error:', err));
+    }
+  }, [tripIdNum]);
+
+  const allTripActivities = React.useMemo(() => {
+    if (!trip?.itinerary) return [];
+    return trip.itinerary.flatMap(d =>
+      (d.activities && d.activities.length > 0
+        ? d.activities
+        : (d.items || []).map(it => ({
+            time: it.time,
+            location: it.act.split(' - ')[0] || it.act,
+            description: it.act.split(' - ')[1] || it.act,
+            isVerified: it.type === 'verified',
+          }))
+      ).map(act => ({ ...act, day: d.day }))
+    );
+  }, [trip]);
+
+  const currentGuideActivity = allTripActivities[0] || {
+    time: '08:00',
+    location: trip?.location || 'Điểm khởi hành',
+    description: `Bắt đầu hành trình ${trip?.name || ''}`,
+  };
+  const nextGuideActivities = allTripActivities.slice(1, 4);
+  const alternativePlace = React.useMemo(() => {
+    const locKeyword = (trip?.location || '').toLowerCase();
+    return (
+      places.find(
+        p =>
+          p.title !== currentGuideActivity.location &&
+          (locKeyword ? p.location.toLowerCase().includes(locKeyword) : true)
+      ) ||
+      places.find(p => p.title !== currentGuideActivity.location) ||
+      null
+    );
+  }, [places, trip?.location, currentGuideActivity.location]);
+
+  if (!trip) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 text-center">
+        <p className="text-sm font-bold text-slate-600 mb-4">Không tìm thấy lịch trình này.</p>
+        <button
+          onClick={() => navigate('/plan')}
+          className="px-4 py-2.5 bg-indigo-600 text-white text-xs font-bold rounded-xl"
+        >
+          Quay lại Kế hoạch
+        </button>
+      </div>
+    );
+  }
 
   const handleTogglePublish = async () => {
     setIsPublishing(true);
@@ -72,24 +137,18 @@ export default function TripDetail() {
   const handleSaveToServer = async () => {
     setIsSavingServer(true);
     try {
-      const updatePayload = {
+      const updatePayload = buildItineraryPayload({
         title: trip.name,
-        startDate: new Date().toISOString(),
-        endDate: new Date(Date.now() + (trip.days || 3) * 24 * 3600 * 1000).toISOString(),
-        coverImageUrl: null,
-        itinerary: (trip.itinerary || []).map(d => ({
-          day: d.day,
-          activities: (d.activities || []).map(act => ({
-            time: act.time || '08:00',
-            location: act.location,
-            description: act.description,
-            matchedLocationId: act.matchedLocationId ?? null,
-            isVerified: !!act.isVerified
-          }))
-        }))
-      };
+        startDate: trip.startDate,
+        endDate: trip.endDate,
+        totalDays: trip.days,
+        isPublished: trip.isPublished,
+        days: trip.itinerary,
+        places,
+      });
 
       await itineraryService.update(trip.id, updatePayload);
+      await loadTripDetail(trip.id);
       showToast("Đã cập nhật lịch trình lên máy chủ thành công!", "success");
     } catch (err: any) {
       if (err?.status === 409 || err?.statusCode === 409 || err?.response?.status === 409) {
@@ -105,10 +164,8 @@ export default function TripDetail() {
   // Sync effect when going online
   const handleToggleOffline = () => {
     if (isOffline) {
-      // Transitioning to online: simulate sync check
       setIsOffline(false);
       if (hasUnsyncedChanges) {
-        // Trigger conflict resolution simulation via Lamport Sync
         handleSyncSimulate();
       }
     } else {
@@ -121,7 +178,6 @@ export default function TripDetail() {
     const nextClock = localClock + 1;
     setLocalClock(nextClock);
 
-    // 1. Add event to local queue
     const newEvent = {
       id: `e-${Date.now()}`,
       clock: nextClock,
@@ -131,95 +187,56 @@ export default function TripDetail() {
         tripId: trip.id,
         day: 1,
         time: "18:00",
-        act: activityText,
+        act: activityText.trim(),
         type: 'activity'
       }
     };
     setLocalEvents(prev => [...prev, newEvent]);
 
-    // 2. Optimistically add to itinerary local view
-    if (trip.itinerary && trip.itinerary.length > 0) {
-      trip.itinerary[0].items.push({
-        time: "18:00",
-        act: `${activityText} (Chưa đồng bộ - Clock: ${nextClock})`,
-        type: 'activity'
-      });
-    }
+    addActivityToTrip(trip.id, 1, {
+      time: "18:00",
+      location: activityText.trim(),
+      description: `Hoạt động bổ sung (Clock: ${nextClock})`,
+      isVerified: false,
+    });
 
     setActivityText("");
     setHasUnsyncedChanges(true);
   };
 
-  const handleSyncSimulate = () => {
+  const handleSyncSimulate = async () => {
     setIsSyncing(true);
     setShowSyncModal(true);
     setSyncLogs([
-      "[START] Bắt đầu đồng bộ Lamport Chain...", 
-      `[LOCAL] Logical Clock hiện tại: ${localClock}, Client ID: ${clientId}`
+      "[START] Bắt đầu đồng bộ Lamport Chain với máy chủ...",
+      `[LOCAL] Logical Clock hiện tại: ${localClock}, Client ID: ${clientId}`,
     ]);
 
-    setTimeout(() => {
-      // Inject a peer conflicting event with the same logical clock to show deterministic resolution
-      const peerEvent = {
-        id: `e-peer-${Date.now()}`,
-        clock: localClock, // same clock to cause conflict
-        clientId: "client_peer_9999",
-        type: 'add_activity',
-        payload: {
-          tripId: trip.id,
-          day: 1,
-          time: "19:30",
-          act: "Ăn tối buffet Hải sản (Peer)",
-          type: 'food'
-        }
-      };
+    try {
+      const result = syncLamportEvents(localEvents);
+      setSyncLogs(prev => [
+        ...prev,
+        `[MERGE] Đã sắp xếp ${result.length} sự kiện theo thứ tự Lamport Timestamp.`,
+      ]);
+
+      await handleSaveToServer();
 
       setSyncLogs(prev => [
         ...prev,
-        `[PEER] Phát hiện sự kiện đồng thì từ Peer 'client_peer_9999' với Clock = ${localClock}`,
-        `[COMPARE] Đang so sánh lexicographical ID của hai Client...`,
-        `[COMPARE] So sánh Client ID: '${clientId}' vs 'client_peer_9999'`
+        `[SUCCESS] Đồng bộ hoàn tất lên máy chủ! Đồng hồ logic tiến lên: ${localClock + 1}`,
+        `[SUCCESS] Lịch trình "${trip.name}" đã được đồng nhất với cơ sở dữ liệu.`,
       ]);
-
-      setTimeout(() => {
-        // Sort and merge
-        const merged = [...localEvents, peerEvent];
-        const result = syncLamportEvents(merged);
-
-        // Apply the finalized events list to the actual trip itinerary
-        // Clear mock entries and reconstruct day 1 itinerary from the sorted result!
-        const finalItems = [
-          { time: "08:00", act: "Check-in khách sạn trung tâm thành phố", type: "activity" },
-          { time: "12:00", act: "Ăn trưa tại nhà hàng địa phương", type: "food" }
-        ];
-
-        // Add sorted results
-        result.forEach(evt => {
-          finalItems.push({
-            time: evt.payload.time,
-            act: `${evt.payload.act} (Đồng bộ thành công - Clock: ${evt.clock}, Client: ${evt.clientId})`,
-            type: evt.payload.type
-          });
-        });
-
-        if (trip.itinerary && trip.itinerary.length > 0) {
-          trip.itinerary[0].items = finalItems;
-        }
-
-        setSyncLogs(prev => [
-          ...prev,
-          `[MERGE] Thứ tự sau khi đồng bộ: ${result.map(e => `"${e.payload.act}" (Clock:${e.clock}, ID:${e.clientId.substring(0, 8)})`).join(' -> ')}`,
-          `[SUCCESS] Đồng bộ hoàn tất! Đồng hồ logic hệ thống tiến lên: ${Math.max(localClock, peerEvent.clock) + 1}`,
-          `[SUCCESS] Bản ghi lịch trình Huế & Đà Nẵng đã được đồng nhất tuyệt đối.`
-        ]);
-
-        setLocalClock(prev => Math.max(prev, peerEvent.clock) + 1);
-        setLocalEvents([]);
-        setHasUnsyncedChanges(false);
-        setIsSyncing(false);
-      }, 1500);
-
-    }, 1200);
+      setLocalClock(prev => prev + 1);
+      setLocalEvents([]);
+      setHasUnsyncedChanges(false);
+    } catch (err) {
+      setSyncLogs(prev => [
+        ...prev,
+        `[ERROR] Không thể đồng bộ lên máy chủ lúc này.`,
+      ]);
+    } finally {
+      setIsSyncing(false);
+    }
   };
 
   return (
@@ -270,7 +287,7 @@ export default function TripDetail() {
                 onClick={() => {
                   setIsEditingName(false);
                   if (tripNameInput.trim()) {
-                    trip.name = tripNameInput.trim();
+                    updateTrip(trip.id, { name: tripNameInput.trim() });
                     if (isOffline) {
                       setHasUnsyncedChanges(true);
                     }
@@ -539,8 +556,10 @@ export default function TripDetail() {
                  </span>
                </div>
                <div className="text-center">
-                 <h2 className="text-2xl font-black mb-1">Tham quan Hoàng Cung</h2>
-                 <p className="text-white/60 text-sm font-medium">Bắt đầu lúc 10:30 (Còn 15 phút nữa)</p>
+                 <h2 className="text-2xl font-black mb-1">{currentGuideActivity.location}</h2>
+                 <p className="text-white/60 text-sm font-medium">
+                   Khung giờ: {currentGuideActivity.time} • {currentGuideActivity.description}
+                 </p>
                </div>
                
                <div className="absolute -bottom-6 left-1/2 -translate-x-1/2 w-12 h-12 bg-indigo-600 rounded-full flex items-center justify-center border-4 border-white shadow-lg cursor-pointer hover:scale-105 active:scale-95 transition-all text-white" onClick={() => setShowIncident(true)}>
@@ -551,18 +570,20 @@ export default function TripDetail() {
             <div className="flex-1 overflow-y-auto pt-10 px-6 pb-24 bg-slate-50 relative">
                <h3 className="font-bold text-slate-900 text-lg mb-4">Các điểm tiếp theo</h3>
                <div className="space-y-4">
-                 <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm opacity-60">
-                   <div className="flex justify-between items-center mb-1">
-                     <span className="text-xs font-bold text-slate-500">12:30</span>
+                 {nextGuideActivities.length === 0 && (
+                   <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm text-xs text-slate-500 font-medium">
+                     Đây là hoạt động cuối trong lịch trình hiện tại.
                    </div>
-                   <h4 className="font-bold text-slate-600 text-sm">Ăn trưa tại nhà hàng địa phương</h4>
-                 </div>
-                 <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm opacity-60">
-                   <div className="flex justify-between items-center mb-1">
-                     <span className="text-xs font-bold text-slate-500">15:00</span>
+                 )}
+                 {nextGuideActivities.map((act, idx) => (
+                   <div key={idx} className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm opacity-80">
+                     <div className="flex justify-between items-center mb-1">
+                       <span className="text-xs font-bold text-slate-500">{act.time} (Ngày {act.day})</span>
+                     </div>
+                     <h4 className="font-bold text-slate-800 text-sm">{act.location}</h4>
+                     <p className="text-xs text-slate-500 mt-0.5">{act.description}</p>
                    </div>
-                   <h4 className="font-bold text-slate-600 text-sm">Thư giãn tại spa</h4>
-                 </div>
+                 ))}
                </div>
 
                {/* Simulated Map */}
@@ -597,30 +618,44 @@ export default function TripDetail() {
                  <AlertTriangle size={32} />
                </div>
                
-               <h3 className="font-black text-2xl text-slate-900 mb-2 leading-tight">Hoàng Cung hiện đang quá tải</h3>
+               <h3 className="font-black text-2xl text-slate-900 mb-2 leading-tight">{currentGuideActivity.location} hiện đang quá tải</h3>
                <p className="text-slate-600 text-sm font-medium mb-8 leading-relaxed">
-                 Thời gian xếp hàng dự kiến hơn 45 phút. Điều này sẽ làm lỡ bữa trưa của bạn vào 12:30.
+                 Thời gian chờ dự kiến kéo dài. Hệ thống gợi ý địa điểm thay thế phù hợp từ cơ sở dữ liệu.
                </p>
 
-               <div className="bg-slate-50 border border-slate-100 rounded-3xl p-5 mb-8">
-                 <h4 className="text-xs font-bold text-indigo-600 uppercase tracking-wider mb-4 border-b border-slate-200 pb-3">Đề xuất thay thế</h4>
-                 <div className="flex gap-4 items-center">
-                   <div className="w-16 h-16 rounded-2xl bg-gradient-nature shrink-0" />
-                   <div>
-                     <h5 className="font-bold text-slate-900 leading-tight">Bảo tàng Lịch sử (Cách 500m)</h5>
-                     <p className="text-xs text-slate-500 mt-1.5 font-medium flex items-center gap-1"><Sparkles size={10} className="text-yellow-500"/>Đang khá rảnh, hợp với gu của bạn</p>
+               {alternativePlace && (
+                 <div className="bg-slate-50 border border-slate-100 rounded-3xl p-5 mb-8">
+                   <h4 className="text-xs font-bold text-indigo-600 uppercase tracking-wider mb-4 border-b border-slate-200 pb-3">Đề xuất thay thế</h4>
+                   <div className="flex gap-4 items-center">
+                     <div className={cn("w-16 h-16 rounded-2xl shrink-0", alternativePlace.imageClass || "bg-gradient-nature")} />
+                     <div>
+                       <h5 className="font-bold text-slate-900 leading-tight">{alternativePlace.title}</h5>
+                       <p className="text-xs text-slate-500 mt-1.5 font-medium flex items-center gap-1">
+                         <Sparkles size={10} className="text-yellow-500"/>
+                         {alternativePlace.tag} • {alternativePlace.location}
+                       </p>
+                     </div>
                    </div>
                  </div>
-               </div>
+               )}
 
                <div className="flex gap-3">
                  <button onClick={() => setShowIncident(false)} className="flex-1 bg-slate-100 text-slate-600 font-bold rounded-2xl py-4 active:scale-95 transition-transform tracking-wide text-sm">
                    Bỏ qua
                  </button>
                  <button onClick={() => {
+                   if (alternativePlace) {
+                     addActivityToTrip(trip.id, 1, {
+                       time: currentGuideActivity.time || '10:00',
+                       location: alternativePlace.title,
+                       description: alternativePlace.description || `Thay thế cho ${currentGuideActivity.location}`,
+                       matchedLocationId: alternativePlace.id,
+                       isVerified: true,
+                     });
+                   }
                    setShowIncident(false);
                    setIsGuideMode(false);
-                   showToast('Đã cập nhật lịch trình sang Bảo tàng Lịch sử!', 'success');
+                   showToast(`Đã cập nhật lịch trình sang ${alternativePlace?.title || 'điểm thay thế'}!`, 'success');
                  }} className="flex-[2] bg-slate-900 text-white font-bold rounded-2xl py-4 shadow-lg shadow-slate-900/20 active:scale-95 transition-transform tracking-wide text-sm flex items-center justify-center gap-2">
                    Cập nhật lịch trình <ArrowRight size={16}/>
                  </button>
@@ -660,28 +695,28 @@ export default function TripDetail() {
 
                  <div className="bg-indigo-50/50 border border-indigo-100 rounded-2xl p-4">
                    <div className="text-[10px] font-bold text-indigo-400 uppercase tracking-wider mb-1">Bản trên Máy chủ (Server)</div>
-                   <div className="font-bold text-slate-800 text-sm">Chuyến đi Huế & Đà Nẵng (Shared)</div>
-                   <p className="text-[10px] text-indigo-400 font-medium mt-1">Người dùng khác đã lưu 2 phút trước</p>
+                   <div className="font-bold text-slate-800 text-sm">{trip.name}</div>
+                   <p className="text-[10px] text-indigo-400 font-medium mt-1">Phiên bản lưu trên máy chủ</p>
                  </div>
                </div>
 
                <div className="flex gap-3">
                  <button 
-                   onClick={() => {
+                   onClick={async () => {
+                     await handleSaveToServer();
                      setHasUnsyncedChanges(false);
                      setShowConflictModal(false);
-                     showToast("Đã đồng bộ thành công! Giữ nguyên bản chỉnh sửa của bạn.", "success");
                    }}
                    className="flex-1 bg-slate-900 text-white text-xs font-bold rounded-xl py-3 active:scale-95 transition-all cursor-pointer"
                  >
                    Giữ bản của Tôi
                  </button>
                  <button 
-                   onClick={() => {
-                     trip.name = "Chuyến đi Huế & Đà Nẵng (Shared)";
+                   onClick={async () => {
+                     await loadTripDetail(trip.id);
                      setHasUnsyncedChanges(false);
                      setShowConflictModal(false);
-                     showToast("Đã đồng bộ thành công! Đã cập nhật theo phiên bản mới nhất.", "success");
+                     showToast("Đã tải lại phiên bản mới nhất từ máy chủ.", "success");
                    }}
                    className="flex-1 bg-slate-100 text-slate-600 text-xs font-bold rounded-xl py-3 active:scale-95 transition-all cursor-pointer"
                  >

@@ -1,5 +1,5 @@
-import * as api from "@/helper/callApi";
-import controllerName from "@/helper/controllerName";
+import * as api from "@/shared/helper/callApi";
+import controllerName from "@/shared/helper/controllerName";
 import * as DTO from "@/services/user/userType";
 
 // Route backend: UserController -> "api/User"

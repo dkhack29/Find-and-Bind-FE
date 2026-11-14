@@ -103,12 +103,24 @@ export default function PlaceDetail() {
     id: serverPlace.id,
     title: serverPlace.name,
     tag: serverPlace.categoryName || basePlace?.tag || 'Địa điểm nổi bật',
-    rating: reviewStats?.averageRating ? Number(reviewStats.averageRating.toFixed(1)) : (serverPlace.averageRating > 0 ? Number(serverPlace.averageRating.toFixed(1)) : (basePlace?.rating || 4.5)),
-    reviewsCount: reviewStats?.totalCount || serverPlace.reviewCount || basePlace?.reviewsCount || 15,
+    rating:
+      reviewStats?.averageRating != null
+        ? Number(reviewStats.averageRating.toFixed(1))
+        : serverPlace.averageRating != null
+          ? Number(serverPlace.averageRating.toFixed(1))
+          : (basePlace?.rating ?? 0),
+    reviewsCount:
+      reviewStats?.totalCount ??
+      serverPlace.reviewCount ??
+      basePlace?.reviewsCount ??
+      0,
     imageClass: basePlace?.imageClass || 'bg-gradient-nature',
     location: serverPlace.address,
     description: serverPlace.description || basePlace?.description || '',
-    reasons: basePlace?.reasons || ['Điểm đến được nhiều người yêu thích', 'Chất lượng phục vụ tốt', 'Vị trí thuận tiện'],
+    reasons:
+      basePlace?.reasons && basePlace.reasons.length > 0
+        ? basePlace.reasons
+        : [serverPlace.categoryName || 'Địa điểm đã xác thực', serverPlace.address],
     price: basePlace?.price || 'Liên hệ',
     priceConfidence: basePlace?.priceConfidence || 90,
     openingHours: basePlace?.openingHours || '07:00 - 22:00',
@@ -116,8 +128,10 @@ export default function PlaceDetail() {
     trustScore: basePlace?.trustScore || 88,
     riskLevel: basePlace?.riskLevel || 'Bình thường',
     riskReasons: basePlace?.riskReasons || ['Giá cả niêm yết rõ ràng'],
-    lat: serverPlace.latitude || basePlace?.lat || 10.9508,
-    lon: serverPlace.longitude || basePlace?.lon || 106.8241,
+    lat: serverPlace.latitude ?? basePlace?.lat,
+    lon: serverPlace.longitude ?? basePlace?.lon,
+    createdAt: serverPlace.createdAt,
+    updatedAt: serverPlace.updatedAt,
   } : basePlace;
 
   const placeReviews = [
@@ -196,7 +210,9 @@ export default function PlaceDetail() {
       }
       setChecklist(items);
     }
-  }, [place]);
+    // Chỉ phụ thuộc giá trị nguyên thủy: `place` là object tạo mới mỗi lần render nên
+    // nếu để `[place]` sẽ gây vòng lặp render vô hạn (làm treo việc chuyển trang).
+  }, [place?.id, place?.tag, place?.title]);
 
   // StayPass countdown timer
   useEffect(() => {
@@ -285,27 +301,25 @@ export default function PlaceDetail() {
     }
     if (!newComment.trim()) return;
 
-    // Trigger real POST /api/Review
     try {
       await reviewService.create({
         locationId: placeId,
         ratingValue: newRating,
         comment: newComment
       });
-      loadPlaceData();
+      await loadPlaceData();
+      showToast("Đã gửi đánh giá của bạn!", "success");
     } catch (err) {
       console.log('Create review API error:', err);
+      addReview({
+        placeId,
+        userId: user.email || 'u1',
+        userName: `${user.email?.split('@')[0]}${user.isVerifiedL3 ? ' (Đã định danh L3)' : ' (Bạn)'}`,
+        rating: newRating,
+        comment: newComment,
+        verifiedVisit: isVisited
+      });
     }
-
-    addReview({
-      placeId,
-      userId: user.email || 'u1',
-      userName: `${user.email?.split('@')[0]}${user.isVerifiedL3 ? ' (Đã định danh L3)' : ' (Bạn)'}`,
-      rating: newRating,
-      comment: newComment,
-      // @ts-ignore
-      verifiedVisit: isVisited
-    });
     setNewComment("");
     setNewRating(5);
     setShowReviewModal(false);
@@ -773,7 +787,7 @@ export default function PlaceDetail() {
                 navigate('/profile');
                 return;
               }
-              navigate('/plan/new');
+              navigate('/plan/new', { state: { destination: place.title } });
             }}
             className="flex-1 bg-slate-900 text-white font-bold rounded-2xl py-4 shadow-lg shadow-slate-900/20 active:scale-95 transition-transform cursor-pointer"
           >
@@ -1235,7 +1249,7 @@ export default function PlaceDetail() {
                <div className="space-y-4 mb-6">
                   <div className="flex justify-between items-center pb-4 border-b border-slate-100">
                      <span className="text-sm font-medium text-slate-600">Đánh giá thực tế (Verified)</span>
-                     <span className="font-bold text-slate-900">1,248</span>
+                     <span className="font-bold text-slate-900">{reviewStats?.totalCount ?? place.reviewsCount}</span>
                   </div>
                   <div className="flex justify-between items-center pb-4 border-b border-slate-100">
                      <span className="text-sm font-medium text-slate-600">Báo cáo vi phạm (30 ngày)</span>
@@ -1243,7 +1257,11 @@ export default function PlaceDetail() {
                   </div>
                   <div className="flex justify-between items-center pb-4 border-b border-slate-100">
                      <span className="text-sm font-medium text-slate-600">Cập nhật gần nhất</span>
-                     <span className="font-bold text-slate-900">2 ngày trước</span>
+                     <span className="font-bold text-slate-900">
+                       {serverPlace?.updatedAt || serverPlace?.createdAt
+                         ? new Date(serverPlace.updatedAt || serverPlace.createdAt).toLocaleDateString('vi-VN')
+                         : 'Mới cập nhật'}
+                     </span>
                   </div>
                </div>
 

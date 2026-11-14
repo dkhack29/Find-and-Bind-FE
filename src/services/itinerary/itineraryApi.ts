@@ -1,19 +1,22 @@
-import * as api from "@/helper/callApi";
-import * as contentType from "@/helper/base-header-content-type";
-import controllerName from "@/helper/controllerName";
+import * as api from "@/shared/helper/callApi";
+import controllerName from "@/shared/helper/controllerName";
 import * as DTO from "@/services/itinerary/itineraryType";
+
+const normalizeBody = (data: DTO.CreateItineraryDto): DTO.CreateItineraryDto => ({
+  ...data,
+  coverImageUrl: data.coverImageUrl ?? "",
+});
 
 export const itineraryService = {
   /** POST /api/Itinerary/ai-plan */
   generateTripPlan: (data: DTO.TripPlanRequestDto) =>
-    api.postApi<DTO.AiItineraryResultDto>(`${controllerName.Itinerary}/ai-plan`, {
-      data,
-      requiresAuth: true,
-    }),
+    api.postApi<DTO.AiItineraryResultDto>(`${controllerName.Itinerary}/ai-plan`, { data, requiresAuth: true }),
+
+  // ── CRUD lịch trình riêng tư ──
 
   /** POST /api/Itinerary */
   create: (data: DTO.CreateItineraryDto) =>
-    api.postApi<DTO.ItineraryDetailDto>(controllerName.Itinerary, { data, requiresAuth: true }),
+    api.postApi<DTO.ItineraryDetailDto>(controllerName.Itinerary, { data: normalizeBody(data), requiresAuth: true }),
 
   /** GET /api/Itinerary?pageIndex=&pageSize= */
   getAll: (filter: DTO.ItineraryFilterDto = {}) =>
@@ -24,44 +27,64 @@ export const itineraryService = {
 
   /** GET /api/Itinerary/{id} */
   getById: (id: number) =>
-    api.getApi<DTO.ItineraryDetailDto>(`${controllerName.Itinerary}/${id}`, {
-      requiresAuth: true,
-    }) as Promise<api.ApiResult<DTO.ItineraryDetailDto>>,
+    api.getApi<DTO.ItineraryDetailDto>(`${controllerName.Itinerary}/${id}`, { requiresAuth: true }) as Promise<
+      api.ApiResult<DTO.ItineraryDetailDto>
+    >,
 
-  /** PUT /api/Itinerary/{id} - Cập nhật toàn bộ lịch trình riêng tư */
+  /** PUT /api/Itinerary/{id} (409 nếu đang công khai) */
   update: (id: number, data: DTO.CreateItineraryDto) =>
-    api.putApi<DTO.ItineraryDetailDto>(`${controllerName.Itinerary}/${id}`, {
-      data,
-      requiresAuth: true,
-    }) as Promise<api.ApiResult<DTO.ItineraryDetailDto>>,
+    api.putApi<DTO.ItineraryDetailDto>(`${controllerName.Itinerary}/${id}`, { data: normalizeBody(data), requiresAuth: true }),
 
-  /** PATCH /api/Itinerary/{id}/publish - Bật/tắt trạng thái công khai */
-  togglePublish: (id: number, isPublished: boolean) =>
-    api.patchApi<boolean>(`${controllerName.Itinerary}/${id}/publish`, {
-      data: { isPublished } as DTO.SetPublishedDto,
-      requiresAuth: true,
-    }) as Promise<api.ApiResult<boolean>>,
+  /** DELETE /api/Itinerary/{id} */
+  remove: (id: number) => api.deleteApi<boolean>(`${controllerName.Itinerary}/${id}`, { requiresAuth: true }),
 
-  /** POST /api/Itinerary/published/{id}/clone - Tạo bản sao riêng tư từ lịch trình công khai */
-  clonePublished: (id: number) =>
-    api.postApi<DTO.ItineraryDetailDto>(`${controllerName.Itinerary}/published/${id}/clone`, {
-      requiresAuth: true,
-    }) as Promise<api.ApiResult<DTO.ItineraryDetailDto>>,
+  // ── Kéo thả sắp xếp ──
 
-  /** GET /api/Itinerary/published?pageIndex=&pageSize= - Lấy danh sách lịch trình công khai (Redis cached) */
+  /** PUT /api/Itinerary/{id}/activities/order (409 nếu đang công khai hoặc thiếu hoạt động) */
+  reorderActivities: (id: number, data: DTO.ReorderActivitiesDto) =>
+    api.putApi<DTO.ItineraryDetailDto>(`${controllerName.Itinerary}/${id}/activities/order`, { data, requiresAuth: true }),
+
+  // ── Publish / mẫu công khai ──
+
+  /** PATCH /api/Itinerary/{id}/publish */
+  setPublished: (id: number, isPublished: boolean) => {
+    const body: DTO.SetPublishedDto = { isPublished };
+    return api.patchApi<boolean>(`${controllerName.Itinerary}/${id}/publish`, { data: body, requiresAuth: true });
+  },
+
+  /** GET /api/Itinerary/published?pageIndex=&pageSize= (public) */
   getPublishedList: (filter: DTO.ItineraryFilterDto = {}) =>
     api.getApi<DTO.ItineraryListDto>(`${controllerName.Itinerary}/published`, {
       params: { pageIndex: 1, pageSize: 10, ...filter },
-      requiresAuth: false,
     }) as Promise<api.ApiPageResult<DTO.ItineraryListDto>>,
 
-  /** GET /api/Itinerary/published/{id} - Lấy chi tiết lịch trình công khai (Redis cached) */
-  getPublishedDetail: (id: number) =>
-    api.getApi<DTO.ItineraryDetailDto>(`${controllerName.Itinerary}/published/${id}`, {
-      requiresAuth: false,
-    }) as Promise<api.ApiResult<DTO.ItineraryDetailDto>>,
+  /** GET /api/Itinerary/published/{id} (public) */
+  getPublishedById: (id: number) =>
+    api.getApi<DTO.ItineraryDetailDto>(`${controllerName.Itinerary}/published/${id}`) as Promise<
+      api.ApiResult<DTO.ItineraryDetailDto>
+    >,
 
-  /** DELETE /api/Itinerary/{id} */
-  remove: (id: number) =>
-    api.deleteApi<boolean>(`${controllerName.Itinerary}/${id}`, { requiresAuth: true }),
+  /** POST /api/Itinerary/published/{id}/clone — tạo bản sao riêng tư để tự sửa */
+  clonePublished: (publishedId: number) =>
+    api.postApi<DTO.ItineraryDetailDto>(`${controllerName.Itinerary}/published/${publishedId}/clone`, { requiresAuth: true }),
+
+  // ── Chi phí chuyến đi (chỉ chủ sở hữu) ──
+
+  /** GET /api/Itinerary/{id}/expenses */
+  getExpenses: (id: number) =>
+    api.getApi<DTO.ItineraryExpensesDto>(`${controllerName.Itinerary}/${id}/expenses`, { requiresAuth: true }) as Promise<
+      api.ApiResult<DTO.ItineraryExpensesDto>
+    >,
+
+  /** POST /api/Itinerary/{id}/expenses */
+  addExpense: (id: number, data: DTO.SaveExpenseDto) =>
+    api.postApi<DTO.ExpenseResultDto>(`${controllerName.Itinerary}/${id}/expenses`, { data, requiresAuth: true }),
+
+  /** PUT /api/Itinerary/{id}/expenses/{expenseId} */
+  updateExpense: (id: number, expenseId: number, data: DTO.SaveExpenseDto) =>
+    api.putApi<DTO.ExpenseResultDto>(`${controllerName.Itinerary}/${id}/expenses/${expenseId}`, { data, requiresAuth: true }),
+
+  /** DELETE /api/Itinerary/{id}/expenses/{expenseId} -> trả tổng hợp mới */
+  removeExpense: (id: number, expenseId: number) =>
+    api.deleteApi<DTO.ExpenseSummaryDto>(`${controllerName.Itinerary}/${id}/expenses/${expenseId}`, { requiresAuth: true }),
 };

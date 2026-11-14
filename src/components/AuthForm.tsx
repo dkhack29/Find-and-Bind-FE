@@ -242,7 +242,7 @@ export default function AuthForm({ onSuccess }: { onSuccess?: () => void }) {
   };
 
   // Submit Register
-  const handleRegisterSubmit = (e: React.FormEvent) => {
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const errors: { name?: string; phone?: string; email?: string; password?: string; confirmPassword?: string; agree?: string; general?: string } = {};
 
@@ -280,28 +280,59 @@ export default function AuthForm({ onSuccess }: { onSuccess?: () => void }) {
     }
 
     setRegErrors({});
+    setIsVerifyingOtp(true);
 
-    // Generate 6-digit random OTP code
-    const generatedOtp = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiresAt = Date.now() + 5 * 60 * 1000; // 5 minutes from now
+    try {
+      const registerPayload: RegisterRequestDto = {
+        email: regEmail.trim(),
+        password: regPassword,
+      };
+      const res = await authService.register(registerPayload);
 
-    const session: OtpState = {
-      email: regEmail.trim(),
-      name: regName.trim(),
-      phone: regPhone.trim(),
-      gender: regGender,
-      password: regPassword,
-      otpCode: generatedOtp,
-      expiresAt
-    };
+      if (res && (res.success || res.data)) {
+        try {
+          const loginRes = await authService.login({
+            email: regEmail.trim(),
+            password: regPassword,
+          });
+          if (loginRes && (loginRes.success || loginRes.data)) {
+            if (regName.trim()) {
+              await userService
+                .updateMyProfile({
+                  fullName: regName.trim(),
+                  avatar: '',
+                })
+                .catch(() => {});
+            }
+          }
+        } catch (loginErr) {
+          console.warn('Auto login after registration failed:', loginErr);
+        }
 
-    localStorage.setItem(STORAGE_KEY_OTP, JSON.stringify(session));
-
-    setOtpSession(session);
-    setRemainingSeconds(300);
-    setOtpInput(['', '', '', '', '', '']);
-    setOtpError(null);
-    setMode('otp');
+        localStorage.removeItem(STORAGE_KEY_OTP);
+        login(
+          regEmail.trim(),
+          regName.trim(),
+          regPhone.trim(),
+          regGender,
+          'email',
+        );
+        handleAuthCompleted();
+      } else {
+        setRegErrors({
+          general:
+            res?.message || 'Đăng ký không thành công. Vui lòng thử lại!',
+        });
+      }
+    } catch (err: any) {
+      const errorMsg =
+        err?.response?.data?.message ||
+        err?.message ||
+        'Đăng ký thất bại. Vui lòng thử lại!';
+      setRegErrors({ general: errorMsg });
+    } finally {
+      setIsVerifyingOtp(false);
+    }
   };
 
   // Resend OTP
@@ -410,28 +441,9 @@ export default function AuthForm({ onSuccess }: { onSuccess?: () => void }) {
 
   // Social Login Handler
   const handleSocialAuth = (provider: 'google' | 'apple') => {
-    const mockEmail = provider === 'google' ? 'findandbind@gmail.com' : 'apple.user@icloud.com';
-    const mockName = provider === 'google' ? 'Google User' : 'Apple User';
-
-    const pendingStatus = checkPendingDeletion(mockEmail);
-    if (pendingStatus) {
-      if (pendingStatus.isExpired) {
-        setLoginErrors({ general: 'Tài khoản này đã bị xóa vĩnh viễn khỏi hệ thống sau thời hạn 7 ngày bảo lưu.' });
-        return;
-      }
-      if (pendingStatus.isPending) {
-        setPendingDeletionInfo({
-          email: pendingStatus.email,
-          deleteAt: pendingStatus.deleteAt,
-          daysRemaining: pendingStatus.daysRemaining,
-        });
-        setShowRestoreModal(true);
-        return;
-      }
-    }
-
-    login(mockEmail, mockName, '0123456789', 'Nam', provider);
-    handleAuthCompleted();
+    setLoginErrors({
+      general: `Đăng nhập qua ${provider === 'google' ? 'Google' : 'Apple'} đang chờ cấu hình OAuth từ máy chủ. Vui lòng đăng nhập bằng Email & Mật khẩu.`,
+    });
   };
 
   const formatTimer = (seconds: number) => {

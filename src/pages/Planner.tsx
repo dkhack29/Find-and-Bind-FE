@@ -4,16 +4,18 @@ import {
   Sparkles, Navigation, ArrowRight, Eye, Calendar, MapPin, Layers, 
   Globe, Lock, Copy, Compass, RefreshCw, CheckCircle2 
 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { useAppContext, Trip } from '../context/AppContext';
 import { itineraryService } from '@/services/itinerary/itineraryApi';
+import { mapDetailsToItinerary } from '@/services/itinerary/itineraryMapper';
 import type { ItineraryListDto } from '@/services/itinerary/itineraryType';
 import { cn } from '../App';
 import ItineraryDetailModal from '../components/planner/ItineraryDetailModal';
 
 export default function Planner() {
   const navigate = useNavigate();
-  const { trips, user, refreshTrips, clonePublishedTrip, showToast } = useAppContext();
+  const location = useLocation();
+  const { trips, user, refreshTrips, loadTripDetail, clonePublishedTrip, showToast, setHideBottomNav } = useAppContext();
   const [selectedTrip, setSelectedTrip] = useState<Trip | null>(null);
   const [activeTab, setActiveTab] = useState<'my' | 'public'>('my');
   const [publishedList, setPublishedList] = useState<ItineraryListDto[]>([]);
@@ -35,14 +37,8 @@ export default function Planner() {
     return result;
   }, [trips]);
 
-  useEffect(() => {
-    if (user?.loggedIn) {
-      refreshTrips();
-    }
-  }, [user?.loggedIn]);
-
-  const loadPublished = async () => {
-    setIsLoadingPublished(true);
+  const loadPublished = async (silent = false) => {
+    if (!silent) setIsLoadingPublished(true);
     try {
       const res = await itineraryService.getPublishedList({ pageIndex: 1, pageSize: 20 });
       if (res?.data && Array.isArray(res.data)) {
@@ -51,19 +47,42 @@ export default function Planner() {
     } catch (err) {
       console.warn('Load published itineraries error:', err);
     } finally {
-      setIsLoadingPublished(false);
+      if (!silent) setIsLoadingPublished(false);
     }
   };
 
+  // Silent background revalidate (Stale-While-Revalidate) khi người dùng mở tab Kế hoạch
   useEffect(() => {
-    if (activeTab === 'public') {
-      loadPublished();
+    if (location.pathname !== '/plan') return;
+    if (user?.loggedIn) {
+      refreshTrips();
     }
-  }, [activeTab]);
+    if (activeTab === 'public') {
+      loadPublished(publishedList.length > 0);
+    }
+  }, [location.pathname, user?.loggedIn, activeTab]);
+
+  // Popup chi tiết lịch trình mở => tạm ẩn thanh điều hướng để popup nằm trên cùng
+  const isDetailOpen = !!selectedTrip;
+  useEffect(() => {
+    setHideBottomNav(isDetailOpen);
+    return () => setHideBottomNav(false);
+  }, [isDetailOpen]);
+
+  const handleOpenMyTripDetail = async (trip: Trip) => {
+    setSelectedTrip(trip);
+    if (!trip.detailLoaded) {
+      try {
+        await loadTripDetail(trip.id);
+      } catch (err) {
+        console.warn('Load trip detail error:', err);
+      }
+    }
+  };
 
   const handleOpenPublishedDetail = async (tpl: ItineraryListDto) => {
     try {
-      const res = await itineraryService.getPublishedDetail(tpl.id);
+      const res = await itineraryService.getPublishedById(tpl.id);
       if (res?.data) {
         const detail = res.data;
         const mappedTrip: Trip = {
@@ -72,58 +91,33 @@ export default function Planner() {
           date: detail.startDate ? new Date(detail.startDate).toLocaleDateString('vi-VN') : 'Sắp tới',
           location: detail.title.replace(/^Khám phá\s*/i, '').replace(/^Lịch trình\s*/i, '') || 'Việt Nam',
           status: 'Công khai',
-          days: tpl.totalDays || 3,
+          days: tpl.totalDays || 1,
           isPublished: true,
-          itinerary: detail.itinerary && detail.itinerary.length > 0 ? detail.itinerary.map(d => ({
-            day: d.day,
-            title: `Ngày ${d.day}`,
-            activities: d.activities.map(act => ({
-              time: act.time,
-              location: act.location,
-              description: act.description,
-              matchedLocationId: act.matchedLocationId,
-              isVerified: act.isVerified
-            }))
-          })) : [
-            {
-              day: 1,
-              title: 'Lộ trình mẫu',
-              activities: (detail.details || []).map(dt => ({
-                time: dt.plannedTime || '08:00',
-                location: dt.locationName || dt.unverifiedLocationName || 'Điểm tham quan',
-                description: dt.notes || 'Tham quan và khám phá',
-                matchedLocationId: dt.locationId,
-                isVerified: dt.isVerified ?? !!dt.locationId
-              }))
-            }
-          ]
+          startDate: detail.startDate,
+          endDate: detail.endDate,
+          itinerary:
+            detail.itinerary && detail.itinerary.length > 0
+              ? detail.itinerary.map((d) => ({
+                  day: d.day,
+                  title: `Ngày ${d.day}`,
+                  activities: d.activities.map((act) => ({
+                    time: act.time,
+                    location: act.location,
+                    description: act.description,
+                    matchedLocationId: act.matchedLocationId,
+                    isVerified: act.isVerified,
+                  })),
+                }))
+              : mapDetailsToItinerary(detail.details),
+          detailLoaded: true,
         };
         setSelectedTrip(mappedTrip);
         return;
       }
     } catch (err) {
-      console.warn('Fetch published detail error, using summary fallback:', err);
+      console.warn('Fetch published detail error:', err);
+      showToast('Không tải được chi tiết lịch trình công khai.', 'error');
     }
-
-    // Fallback if detail fetch fails
-    setSelectedTrip({
-      id: tpl.id,
-      name: tpl.title,
-      date: tpl.startDate ? new Date(tpl.startDate).toLocaleDateString('vi-VN') : 'Mẫu có sẵn',
-      location: tpl.title.replace(/^Khám phá\s*/i, '') || 'Việt Nam',
-      status: 'Công khai',
-      days: tpl.totalDays || 3,
-      isPublished: true,
-      itinerary: [
-        {
-          day: 1,
-          title: 'Ngày 1: Khám phá',
-          activities: [
-            { time: '08:30', location: tpl.title, description: 'Bắt đầu lịch trình mẫu', isVerified: true }
-          ]
-        }
-      ]
-    });
   };
 
   const handleDirectClone = async (e: React.MouseEvent, tplId: number) => {
@@ -211,7 +205,7 @@ export default function Planner() {
         {activeTab === 'my' && (
           <div 
             onClick={() => navigate('/plan/new')}
-            className="relative bg-white p-8 rounded-[32px] shadow-soft border border-indigo-50 flex flex-col items-center justify-center text-center overflow-hidden mb-8 group cursor-pointer hover:border-indigo-100 transition-colors"
+            className="relative bg-white p-8 rounded-4xl shadow-soft border border-indigo-50 flex flex-col items-center justify-center text-center overflow-hidden mb-8 group cursor-pointer hover:border-indigo-100 transition-colors"
           >
             <div className="absolute -top-10 -right-10 w-40 h-40 bg-indigo-50 rounded-full blur-3xl group-hover:bg-indigo-100 transition-colors duration-500"></div>
             <div className="absolute -bottom-10 -left-10 w-40 h-40 bg-blue-50 rounded-full blur-3xl group-hover:bg-blue-100 transition-colors duration-500"></div>
@@ -221,7 +215,7 @@ export default function Planner() {
             </div>
             
             <h3 className="font-bold text-slate-900 text-xl mb-3 relative z-10">Tạo hành trình mới</h3>
-            <p className="text-sm text-slate-500 mb-8 max-w-[220px] leading-relaxed relative z-10 font-medium">
+            <p className="text-sm text-slate-500 mb-8 max-w-55 leading-relaxed relative z-10 font-medium">
               AI sẽ tự động sinh lịch trình cá nhân hóa từng giờ dựa trên sở thích của bạn.
             </p>
             
@@ -260,14 +254,14 @@ export default function Planner() {
                     animate={{ opacity: 1, x: 0 }}
                     transition={{ delay: idx * 0.08 }}
                     key={trip.id} 
-                    className="bg-white p-5 rounded-[24px] border border-slate-100 shadow-sm flex flex-col gap-3 group hover:border-indigo-200 transition-all hover:shadow-md text-left"
+                    className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm flex flex-col gap-3 group hover:border-indigo-200 transition-all hover:shadow-md text-left"
                   >
                     <div className="flex gap-4 items-center justify-between">
                       <div 
-                        onClick={() => setSelectedTrip(trip)}
+                        onClick={() => handleOpenMyTripDetail(trip)}
                         className="flex gap-3.5 items-center flex-1 cursor-pointer min-w-0"
                       >
-                        <div className="w-12 h-12 bg-slate-50 rounded-[16px] flex items-center justify-center text-slate-400 group-hover:bg-indigo-50 group-hover:text-indigo-600 transition-colors shrink-0">
+                        <div className="w-12 h-12 bg-slate-50 rounded-2xl flex items-center justify-center text-slate-400 group-hover:bg-indigo-50 group-hover:text-indigo-600 transition-colors shrink-0">
                           <Navigation size={20} className="group-hover:rotate-45 transition-transform duration-500" />
                         </div>
                         <div className="min-w-0 flex-1">
@@ -306,7 +300,7 @@ export default function Planner() {
 
                       <div className="flex gap-2">
                         <button
-                          onClick={() => setSelectedTrip(trip)}
+                          onClick={() => handleOpenMyTripDetail(trip)}
                           className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 active:scale-95 text-indigo-700 font-bold text-xs rounded-xl flex items-center gap-1.5 transition-all cursor-pointer"
                         >
                           <Eye size={13} />
@@ -384,7 +378,7 @@ export default function Planner() {
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: idx * 0.06 }}
                     key={tpl.id}
-                    className="bg-white p-5 rounded-[24px] border border-slate-100 shadow-sm flex flex-col gap-3 group hover:border-emerald-200 transition-all hover:shadow-md text-left"
+                    className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm flex flex-col gap-3 group hover:border-emerald-200 transition-all hover:shadow-md text-left"
                   >
                     <div 
                       onClick={() => handleOpenPublishedDetail(tpl)}

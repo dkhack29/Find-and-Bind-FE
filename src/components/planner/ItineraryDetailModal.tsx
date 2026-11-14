@@ -46,10 +46,21 @@ function addMinutesToTime(timeStr: string, minutesToAdd: number): string {
 export default function ItineraryDetailModal({
   isOpen,
   onClose,
-  trip
+  trip: propTrip
 }: ItineraryDetailModalProps) {
   const navigate = useNavigate();
-  const { togglePublishTrip, clonePublishedTrip, user, showToast } = useAppContext();
+  const { trips, loadTripDetail, togglePublishTrip, clonePublishedTrip, user, showToast } = useAppContext();
+  const trip = useMemo(
+    () => (propTrip ? trips.find(t => t.id === propTrip.id) || propTrip : null),
+    [propTrip, trips]
+  );
+
+  useEffect(() => {
+    if (isOpen && trip?.id && !trip.detailLoaded && (!trip.itinerary || trip.itinerary.length === 0)) {
+      loadTripDetail(trip.id).catch(err => console.warn('Load trip detail in modal error:', err));
+    }
+  }, [isOpen, trip?.id, trip?.detailLoaded]);
+
   const [selectedDayFilter, setSelectedDayFilter] = useState<number | 'all'>('all');
   const [expandedActivityKeys, setExpandedActivityKeys] = useState<Record<string, boolean>>({});
   const [completedActivityKeys, setCompletedActivityKeys] = useState<Record<string, boolean>>({});

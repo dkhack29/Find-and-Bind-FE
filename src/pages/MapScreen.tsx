@@ -114,7 +114,17 @@ const getStepInstruction = (step: any) => {
 
 export default function MapScreen() {
   const navigate = useNavigate();
-  const { privacySettings, featureFlags, incrementQuota, places, avoidList, addPlace, showToast } = useAppContext();
+  const {
+    privacySettings,
+    featureFlags,
+    incrementQuota,
+    places,
+    avoidList,
+    upsertServerPlaces,
+    savedPlaceIds,
+    toggleSavedPlace,
+    showToast,
+  } = useAppContext();
   const [searchParams, setSearchParams] = useSearchParams();
   const isRoutingActive = searchParams.get('routing') === 'true';
 
@@ -193,31 +203,54 @@ export default function MapScreen() {
   useEffect(() => {
     if (!userCoords) return;
     let isMounted = true;
-    locationService.getNearby(userCoords.lat, userCoords.lon, 30, 20)
-      .then(res => {
-        if (!isMounted || !res?.data || !Array.isArray(res.data)) return;
-        res.data.forEach((loc: any) => {
-          if (loc.latitude && loc.longitude && !places.some(p => p.id === loc.id || p.title === loc.name)) {
-            addPlace({
-              title: loc.name,
-              tag: loc.categoryName || 'Địa điểm gần bạn',
-              location: loc.address || 'Gần bạn',
-              description: loc.description || `Địa điểm cách bạn khoảng ${loc.distanceKm ? loc.distanceKm.toFixed(1) : 1} km`,
-              price: 'Miễn phí',
-              imageClass: 'bg-gradient-nature',
-              reasons: ['Gần vị trí GPS của bạn', 'Thuận tiện di chuyển'],
-              categoryId: loc.categoryId,
-              categoryName: loc.categoryName,
-              lat: loc.latitude,
-              lon: loc.longitude,
-              ownerId: 'nearby_gps'
-            });
-          }
-        });
+    locationService
+      .searchNearby({
+        lat: userCoords.lat,
+        lng: userCoords.lon,
+        radiusKm: 30,
+        limit: 20,
       })
-      .catch(err => console.warn('Lỗi lấy địa điểm lân cận:', err));
+      .then((res) => {
+        if (!isMounted || !Array.isArray(res?.data)) return;
+        const gradients = [
+          "bg-gradient-nature",
+          "bg-gradient-sunset",
+          "bg-gradient-ocean",
+          "bg-gradient-berry",
+          "bg-gradient-lavender",
+          "bg-gradient-mint",
+        ];
+        const nearbyPlaces = res.data
+          .filter((loc) => loc.latitude != null && loc.longitude != null)
+          .map((loc) => ({
+            id: loc.id,
+            title: loc.name,
+            tag: loc.categoryName || "Địa điểm gần bạn",
+            rating: loc.averageRating ?? 0,
+            reviewsCount: loc.reviewCount ?? 0,
+            imageClass: gradients[loc.id % gradients.length],
+            location: loc.address || "Gần bạn",
+            description:
+              loc.distanceKm != null
+                ? `Cách bạn khoảng ${loc.distanceKm.toFixed(1)} km`
+                : "",
+            reasons:
+              loc.distanceKm != null
+                ? [`Cách vị trí của bạn ${loc.distanceKm.toFixed(1)} km`]
+                : ["Gần vị trí GPS của bạn"],
+            price: "Liên hệ",
+            lat: loc.latitude ?? undefined,
+            lon: loc.longitude ?? undefined,
+            categoryId: loc.categoryId,
+            categoryName: loc.categoryName,
+          }));
+        upsertServerPlaces(nearbyPlaces);
+      })
+      .catch((err) => console.warn("Lỗi lấy địa điểm lân cận:", err));
 
-    return () => { isMounted = false; };
+    return () => {
+      isMounted = false;
+    };
   }, [userCoords]);
 
   const getDistance = (lat1: number, lon1: number, lat2: number, lon2: number) => {
@@ -425,51 +458,120 @@ export default function MapScreen() {
     }
   };
 
-  // Phase 1: Visual Search handler (FR-05)
-  const handleVisualSearchFile = (file: File) => {
+  // Phase 1: Visual Search handler (FR-05) - truy vấn địa điểm thật từ BE
+  const handleVisualSearchFile = async (file: File) => {
     setIsVisualSearching(true);
     incrementQuota('geminiVision');
 
-    // Simulate Gemini Vision AI processing delay
-    setTimeout(() => {
-      setIsVisualSearching(false);
-      
-      // Match one of our key demo places randomly
-      const placesToMatch = [
-        { id: 1, name: "Vịnh Hạ Long", lat: 20.9489, lon: 107.0734, provName: "Quảng Ninh" },
-        { id: 2, name: "Phố cổ Hội An", lat: 15.8801, lon: 108.3380, provName: "Quảng Nam" },
-        { id: 3, name: "Đà Lạt Chill", lat: 11.9404, lon: 108.4583, provName: "Lâm Đồng" },
-        { id: 5, name: "Chợ Bến Thành", lat: 10.7719, lon: 106.6983, provName: "Hồ Chí Minh" }
-      ];
-      
-      const match = placesToMatch[Math.floor(Math.random() * placesToMatch.length)];
-      const foundProv = provinces.find(p => p.name.includes(match.provName));
+    try {
+      const rawKeyword = file.name
+        .replace(/\.[^/.]+$/, '')
+        .replace(/[-_0-9]+/g, ' ')
+        .trim();
 
+      const res = await locationService.getAll({
+        keyword: rawKeyword.length >= 2 ? rawKeyword : undefined,
+        pageIndex: 1,
+        pageSize: 20,
+      });
+
+      const serverList = Array.isArray(res?.data) ? res.data : [];
+      if (serverList.length > 0) {
+        const gradients = [
+          'bg-gradient-nature',
+          'bg-gradient-sunset',
+          'bg-gradient-ocean',
+          'bg-gradient-berry',
+          'bg-gradient-lavender',
+          'bg-gradient-mint',
+        ];
+        upsertServerPlaces(
+          serverList.map((item) => ({
+            id: item.id,
+            title: item.name,
+            tag: item.categoryName || 'Địa điểm',
+            rating: item.averageRating ?? 0,
+            reviewsCount: item.reviewCount ?? 0,
+            imageClass: gradients[item.id % gradients.length],
+            location: item.address,
+            description: '',
+            reasons: [],
+            price: 'Liên hệ',
+            lat: item.latitude ?? undefined,
+            lon: item.longitude ?? undefined,
+            categoryId: item.categoryId,
+            categoryName: item.categoryName,
+          })),
+        );
+      }
+
+      const candidates =
+        serverList.length > 0
+          ? serverList
+              .filter((p) => p.latitude != null && p.longitude != null)
+              .map((p) => ({
+                id: p.id,
+                title: p.name,
+                tag: p.categoryName || 'Địa điểm',
+                lat: p.latitude!,
+                lon: p.longitude!,
+                rating: p.averageRating ?? 0,
+                reviewsCount: p.reviewCount ?? 0,
+                imageClass: 'bg-gradient-nature',
+                description: p.address || '',
+                isSponsored: false,
+                trustScore: undefined,
+                riskLevel: undefined,
+              }))
+          : places.filter((p) => p.lat != null && p.lon != null);
+
+      if (candidates.length === 0) {
+        showToast('Không tìm thấy địa điểm khớp trên hệ thống.', 'warning');
+        return;
+      }
+
+      const matched = candidates[0];
+      const foundProv = findClosestProvince(matched.lat!, matched.lon!, provinces);
       if (foundProv) {
         setSelectedProvince(foundProv);
-        // Find place in AppContext places
-        const ctxPlace = places.find(p => p.id === match.id);
-        if (ctxPlace) {
-          const mapPlace: MapPlace = {
-            id: String(ctxPlace.id),
-            name: ctxPlace.title,
-            category: (ctxPlace.tag.toLowerCase().includes('khách') ? 'hotel' : ctxPlace.tag.toLowerCase().includes('ẩm') ? 'restaurant' : 'landmark') as 'landmark' | 'hotel' | 'restaurant',
-            lat: ctxPlace.lat!,
-            lon: ctxPlace.lon!,
-            rating: ctxPlace.rating,
-            reviews: Number(ctxPlace.reviewsCount) || 0,
-            image: ctxPlace.imageClass,
-            description: ctxPlace.description,
-            distance: '1.5 km',
-            isSponsored: ctxPlace.isSponsored,
-            trustScore: ctxPlace.trustScore,
-            riskLevel: ctxPlace.riskLevel
-          };
-          setSelectedPlace(mapPlace);
-        }
-        showToast(`Đã nhận diện địa điểm: "${match.name}"! Tự động định vị trên bản đồ.`, "success");
       }
-    }, 2200);
+
+      const mapPlace: MapPlace = {
+        id: String(matched.id),
+        name: matched.title,
+        category: (
+          matched.tag.toLowerCase().includes('khách')
+            ? 'hotel'
+            : matched.tag.toLowerCase().includes('ẩm') ||
+                matched.tag.toLowerCase().includes('nhà hàng')
+              ? 'restaurant'
+              : 'landmark'
+        ) as 'landmark' | 'hotel' | 'restaurant',
+        lat: matched.lat!,
+        lon: matched.lon!,
+        rating: matched.rating,
+        reviews: Number(matched.reviewsCount) || 0,
+        image: matched.imageClass,
+        description: matched.description,
+        distance:
+          userCoords && matched.lat && matched.lon
+            ? `${getDistance(userCoords.lat, userCoords.lon, matched.lat, matched.lon).toFixed(1)} km`
+            : '',
+        isSponsored: matched.isSponsored,
+        trustScore: matched.trustScore,
+        riskLevel: matched.riskLevel,
+      };
+      setSelectedPlace(mapPlace);
+      showToast(
+        `Đã nhận diện địa điểm: "${matched.title}"! Tự động định vị trên bản đồ.`,
+        'success',
+      );
+    } catch (err) {
+      console.warn('Visual search error:', err);
+      showToast('Không thể tìm kiếm địa điểm từ ảnh lúc này.', 'error');
+    } finally {
+      setIsVisualSearching(false);
+    }
   };
 
   // Phase 1: Toggle place in comparison list
@@ -883,7 +985,13 @@ export default function MapScreen() {
 
                 {/* Nút 3: Yêu thích – thêm vào danh sách yêu thích */}
                 <button
-                  className="w-11 h-10 bg-rose-50 hover:bg-rose-100 active:bg-rose-200 border border-rose-100 text-rose-500 hover:text-rose-600 rounded-2xl flex items-center justify-center transition-all cursor-pointer shrink-0"
+                  onClick={() => toggleSavedPlace(Number(selectedPlace.id))}
+                  className={cn(
+                    "w-11 h-10 border rounded-2xl flex items-center justify-center transition-all cursor-pointer shrink-0",
+                    savedPlaceIds.includes(Number(selectedPlace.id))
+                      ? "bg-rose-500 border-rose-500 text-white"
+                      : "bg-rose-50 hover:bg-rose-100 active:bg-rose-200 border-rose-100 text-rose-500 hover:text-rose-600"
+                  )}
                   title="Thêm vào danh sách yêu thích"
                 >
                   <Heart size={14} className="fill-current" />

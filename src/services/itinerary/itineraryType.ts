@@ -1,24 +1,29 @@
 /**
  * Khớp với Find_And_Bind_BE.src.Module.Itinerary.ItineraryDtos (backend)
  * DateTime (C#)  -> string ISO 8601 ở FE
- * TimeSpan? (C#) -> string dạng "HH:mm:ss" ở FE (hoặc null)
+ * TimeSpan? (C#) -> string "HH:mm:ss" ở FE (hoặc null)uỗi.
  */
 
-// TODO: thay bằng đúng giá trị enum thật của backend (BaseEnum.TravelCompanionEnum)
-// Ví dụ tham khảo, cần đối chiếu lại file enum thật trước khi dùng:
 export enum TravelCompanionEnum {
   Solo = 0,
-  Couple = 1,
+  Friends = 1,
   Family = 2,
-  Friends = 3,
+  Couple = 3,
 }
 
-// TODO: thay bằng đúng giá trị enum thật của backend (BaseEnum.TravalStyleEnum)
 export enum TravalStyleEnum {
   Relax = 0,
-  Adventure = 1,
-  Culture = 2,
-  Luxury = 3,
+  Culture = 1,
+  Adventure = 2,
+}
+
+export enum ExpenseCategoryEnum {
+  Accommodation = 0,
+  Food = 1,
+  Ticket = 2,
+  Transport = 3,
+  Shopping = 4,
+  Other = 5,
 }
 
 /** Input cho AI lập kế hoạch chuyến đi — POST /api/Itinerary/ai-plan */
@@ -49,13 +54,6 @@ export interface AiItineraryResultDto {
   itinerary: ItineraryDayDto[];
 }
 
-export interface CreateItineraryActivityDto {
-  locationId?: number | null;
-  dayIndex: number; // 1..30
-  plannedTime?: string | null; // "HH:mm:ss"
-  notes?: string | null;
-}
-
 /** Body cho POST /api/Itinerary và PUT /api/Itinerary/{id} */
 export interface CreateItineraryDto {
   title: string;
@@ -65,12 +63,10 @@ export interface CreateItineraryDto {
   itinerary: ItineraryDayDto[];
 }
 
-/** DTO cho PATCH /api/Itinerary/{id}/publish */
-export interface SetPublishedDto {
-  isPublished: boolean;
-}
-
-/** Item trong danh sách — GET /api/Itinerary hoặc GET /api/Itinerary/published */
+/**
+ * Item trong danh sách — GET /api/Itinerary hoặc GET /api/Itinerary/published.
+ * `isPublished` chỉ có khi BE bổ sung field này vào ItineraryListDto.
+ */
 export interface ItineraryListDto {
   id: number;
   title: string;
@@ -83,16 +79,20 @@ export interface ItineraryListDto {
   createdAt: string;
 }
 
+/** Khớp ItineraryActivityDto của BE */
 export interface ItineraryActivityDto {
   id?: number;
   locationId?: number | null;
+  /** Tên Location thật, hoặc tên AI đề xuất nếu chưa xác thực (BE đã gộp sẵn). */
   locationName: string;
-  locationAddress?: string;
-  unverifiedLocationName?: string | null;
+  locationAddress?: string | null;
   isVerified?: boolean;
   dayIndex: number;
-  plannedTime?: string | null;
+  sortOrder?: number;
+  plannedTime?: string | null; // "HH:mm:ss"
   notes?: string | null;
+  /** @deprecated BE không trả field này; đã gộp vào locationName. Xoá khi Planner.tsx được sửa. */
+  unverifiedLocationName?: string | null;
 }
 
 /** Chi tiết — GET /api/Itinerary/{id} hoặc GET /api/Itinerary/published/{id} */
@@ -106,6 +106,7 @@ export interface ItineraryDetailDto {
   createdAt: string;
   updatedAt?: string | null;
   details?: ItineraryActivityDto[];
+  /** @deprecated BE không trả field này, dùng `details` + mapDetailsToItinerary. Xoá khi Planner.tsx được sửa. */
   itinerary?: ItineraryDayDto[];
 }
 
@@ -113,4 +114,69 @@ export interface ItineraryDetailDto {
 export interface ItineraryFilterDto {
   pageIndex?: number; // default 1
   pageSize?: number; // default 10
+}
+
+// ───────── Publish ─────────
+/** Body cho PATCH /api/Itinerary/{id}/publish */
+export interface SetPublishedDto {
+  isPublished: boolean;
+}
+
+// ───────── Kéo thả sắp xếp ─────────
+
+export interface ReorderDayDto {
+  day: number; // 1..366
+  /** Id hoạt động (ItineraryActivityDto.id) của ngày này theo thứ tự mới */
+  activityIds: number[];
+}
+
+/** Body cho PUT /api/Itinerary/{id}/activities/order — phải gửi ĐỦ mọi hoạt động */
+export interface ReorderActivitiesDto {
+  days: ReorderDayDto[];
+  reassignTimeSlots?: boolean; // default false
+}
+
+// ───────── Chi phí ─────────
+
+/** Body cho POST / PUT expenses */
+export interface SaveExpenseDto {
+  title: string; // max 200
+  category: ExpenseCategoryEnum;
+  amount: number; // > 0
+  spentAt?: string | null; // bỏ trống = hiện tại
+  note?: string | null; // max 500
+}
+
+export interface ExpenseDto {
+  id: number;
+  title: string;
+  category: ExpenseCategoryEnum;
+  amount: number;
+  spentAt: string;
+  note?: string | null;
+  createdAt: string;
+}
+
+export interface ExpenseCategorySummaryDto {
+  category: ExpenseCategoryEnum;
+  totalAmount: number;
+  count: number;
+}
+
+export interface ExpenseSummaryDto {
+  totalAmount: number;
+  count: number;
+  byCategory: ExpenseCategorySummaryDto[];
+}
+
+export interface ItineraryExpensesDto {
+  itineraryId: number;
+  summary: ExpenseSummaryDto;
+  items: ExpenseDto[];
+}
+
+/** data của POST / PUT expense */
+export interface ExpenseResultDto {
+  expense: ExpenseDto;
+  summary: ExpenseSummaryDto;
 }

@@ -7,7 +7,7 @@ import { cn } from '../App';
 
 export default function AdminPoiConsole() {
   const navigate = useNavigate();
-  const { places, role, updatePlaceTag, showToast } = useAppContext();
+  const { places, categories, role, updatePlaceTag, refreshPlaces, showToast } = useAppContext();
   const [editingPlaceId, setEditingPlaceId] = useState<number | null>(null);
   const [newTagVal, setNewTagVal] = useState('');
 
@@ -35,19 +35,25 @@ export default function AdminPoiConsole() {
     );
   }
 
-  // A helper function to check if POI last verification exceeds 30 days (FR-26)
-  // Let's assume some mock dates for the places.
-  const isStale = (placeId: number) => {
-    // Mocking: Place 1 & 3 are verified recently, Place 2, 4 & 5 are stale (> 30 days)
-    return placeId === 2 || placeId === 4 || placeId === 5; 
+  // Kiểm tra địa điểm quá hạn cập nhật (> 30 ngày) hoặc thiếu dữ liệu tọa độ từ BE (FR-26)
+  const isStale = (place: typeof places[number]) => {
+    const refDate = place.updatedAt || place.createdAt;
+    if (refDate) {
+      const diffDays = (Date.now() - new Date(refDate).getTime()) / (1000 * 60 * 60 * 24);
+      if (diffDays > 30) return true;
+    }
+    return place.lat == null || place.lon == null;
   };
 
-  const handleSaveTag = (placeId: number) => {
+  const staleCount = places.filter(p => isStale(p)).length;
+
+  const handleSaveTag = async (placeId: number) => {
     if (newTagVal.trim()) {
       updatePlaceTag(placeId, newTagVal.trim());
       setEditingPlaceId(null);
       setNewTagVal('');
       showToast("Đã cập nhật danh mục phân loại POI thành công!", "success");
+      await refreshPlaces();
     }
   };
 
@@ -82,7 +88,7 @@ export default function AdminPoiConsole() {
             </div>
             <div className="flex flex-col">
               <span className="text-[10px] text-slate-500 font-bold">Địa điểm cần rà soát (&gt;30d)</span>
-              <span className="text-xl font-black text-rose-500">1</span>
+              <span className="text-xl font-black text-rose-500">{staleCount}</span>
             </div>
           </div>
         </div>
@@ -92,7 +98,7 @@ export default function AdminPoiConsole() {
           <h3 className="font-bold text-base text-slate-900 mb-3 text-left">Danh sách Địa điểm du lịch</h3>
           <div className="space-y-4">
             {places.map(p => {
-              const stale = isStale(p.id);
+              const stale = isStale(p);
               const isEditing = editingPlaceId === p.id;
               
               return (
@@ -124,13 +130,27 @@ export default function AdminPoiConsole() {
                     <div className="space-y-2 pt-2 border-t border-slate-50">
                       <label className="block text-[9px] font-bold text-slate-400 uppercase tracking-wider">Danh mục phân loại mới</label>
                       <div className="flex gap-2">
-                        <input 
-                          type="text" 
-                          placeholder="e.g. Bãi biển, Mua sắm..." 
-                          value={newTagVal} 
-                          onChange={e => setNewTagVal(e.target.value)}
-                          className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                        />
+                        {categories.length > 0 ? (
+                          <select
+                            value={newTagVal}
+                            onChange={e => setNewTagVal(e.target.value)}
+                            className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                          >
+                            {categories.map(cat => (
+                              <option key={cat.id} value={cat.name}>
+                                {cat.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input 
+                            type="text" 
+                            placeholder="Nhập tên danh mục..." 
+                            value={newTagVal} 
+                            onChange={e => setNewTagVal(e.target.value)}
+                            className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                          />
+                        )}
                         <button 
                           onClick={() => handleSaveTag(p.id)}
                           className="px-4 py-2 bg-indigo-600 text-white font-bold rounded-xl text-xs active:scale-95"

@@ -27,19 +27,38 @@ export default function Profile() {
 
     // Phase 2 Context
     legalHoldActive, setLegalHoldActive, purgeLogs, runPurgeWorker, checkPoiFingerprint,
+    verifyEkycL3,
     showToast
   } = useAppContext();
 
-  useEffect(() => {
-    if (user && user.loggedIn) {
-      // Trigger real GET /api/User/me
-      userService.getMyProfile().catch(err => console.log('Get profile API err:', err));
-      // Trigger real GET /api/Review/my
-      reviewService.getMyReviews().catch(err => console.log('Get my reviews API err:', err));
-    }
-  }, [user]);
-
+  const [myReviewsList, setMyReviewsList] = useState<any[]>([]);
+  const location = useLocation();
   const navigate = useNavigate();
+
+  // Silent background revalidate khi người dùng mở tab Cá nhân hoặc trạng thái đăng nhập thay đổi
+  useEffect(() => {
+    const isProfileTab = ['/profile', '/auth/login', '/login'].includes(location.pathname);
+    if (user && user.loggedIn && isProfileTab) {
+      userService
+        .getMyProfile()
+        .then(res => {
+          const p = res?.data;
+          if (p && p.email) {
+            login(p.email, p.fullName || user.name, user.phone, user.gender, user.authMethod);
+          }
+        })
+        .catch(err => console.log('Get profile API err:', err));
+
+      reviewService
+        .getMyReviews()
+        .then(res => {
+          if (Array.isArray(res?.data)) {
+            setMyReviewsList(res.data);
+          }
+        })
+        .catch(err => console.log('Get my reviews API err:', err));
+    }
+  }, [user?.loggedIn, location.pathname]);
 
   // Mobile swipe-to-back gesture
   const [touchStartX, setTouchStartX] = useState<number | null>(null);
@@ -86,7 +105,9 @@ export default function Profile() {
   const [appealEvidence, setAppealEvidence] = useState("");
   const [appealStep, setAppealStep] = useState(1); // 1=deposit, 2=evidence, 3=signature, 4=done
 
-  const ownedPlaces = places.filter(p => p.ownerId === 'merchant_1' || p.ownerId === 'system');
+  const ownedPlaces = places.filter(
+    p => !p.ownerId || p.ownerId === user?.email || p.ownerId === 'merchant_1' || p.ownerId === 'system'
+  );
   const savedPlaces = places.filter(p => savedPlaceIds.includes(p.id));
 
   // eKYC Live scanner text cycle
@@ -211,21 +232,6 @@ export default function Profile() {
       setAppealPlaceId(null);
     }, 2000);
   };
-
-  const verifyEkycL3 = (hash: string) => {
-    // Helper to bypass typescript context binding in locally defined mockup
-    const saved = localStorage.getItem('user_session');
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      parsed.isVerifiedL3 = true;
-      parsed.ekycHash = hash;
-      localStorage.setItem('user_session', JSON.stringify(parsed));
-      // Reload window to sync state
-      window.location.reload();
-    }
-  };
-
-  const location = useLocation();
 
   // Auto replace path for clean state
   useEffect(() => {
@@ -665,6 +671,31 @@ export default function Profile() {
                     <div key={p.id} onClick={() => navigate(`/place/${p.id}`)} className="min-w-[140px] bg-white p-2 rounded-[20px] shadow-sm border border-slate-100 cursor-pointer">
                       <div className={cn("w-full h-24 rounded-2xl mb-2", p.imageClass)}></div>
                       <h4 className="font-bold text-slate-900 text-xs px-1 truncate">{p.title}</h4>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {myReviewsList.length > 0 && (
+              <div>
+                <h3 className="font-bold text-lg text-slate-900 mb-3">Đánh giá của tôi ({myReviewsList.length})</h3>
+                <div className="space-y-3">
+                  {myReviewsList.slice(0, 5).map(rev => (
+                    <div
+                      key={rev.id}
+                      onClick={() => navigate(`/place/${rev.locationId}`)}
+                      className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm cursor-pointer hover:border-indigo-100 transition-colors text-left"
+                    >
+                      <div className="flex justify-between items-center mb-1">
+                        <span className="font-bold text-slate-900 text-xs truncate">{rev.locationName || `Địa điểm #${rev.locationId}`}</span>
+                        <span className="flex items-center gap-1 text-xs font-black text-amber-500">
+                          <Star size={12} className="fill-amber-400 text-amber-400" /> {rev.ratingValue}
+                        </span>
+                      </div>
+                      {rev.comment && (
+                        <p className="text-xs text-slate-600 line-clamp-2">{rev.comment}</p>
+                      )}
                     </div>
                   ))}
                 </div>

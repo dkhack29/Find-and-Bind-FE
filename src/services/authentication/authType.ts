@@ -13,3 +13,7 @@ export interface TokenResponseDto {
   refreshToken: string;
   userId?: string;
 }
+
+export interface RefreshTokenRequestDto {
+  refreshToken: string;
+}
