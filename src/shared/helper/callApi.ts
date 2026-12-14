@@ -31,11 +31,17 @@ const getBaseUrl = (): string => {
       (window as any).Capacitor?.isNativePlatform?.() ||
       (window.location.hostname === "localhost" && window.location.port === ""));
 
+  const withSlash = (u: string) => (u.endsWith("/") ? u : u + "/");
+
+  // Env đã là URL tuyệt đối (https://...) -> dùng thẳng, không nối thêm host.
+  if (/^https?:\/\//i.test(envUrl)) return withSlash(envUrl);
+
+  // Env là đường dẫn tương đối (/api) hoặc rỗng: ở Capacitor/PROD cần nối host BE.
   if (isCapacitor || (envUrl.startsWith("/") && import.meta.env.PROD)) {
-    const cleanPath = envUrl.startsWith("/") ? envUrl : "/" + envUrl;
-    return `https://find-and-bind-be.onrender.com${cleanPath.endsWith("/") ? cleanPath : cleanPath + "/"}`;
+    const cleanPath = envUrl ? (envUrl.startsWith("/") ? envUrl : "/" + envUrl) : "/api";
+    return `https://find-and-bind-be.onrender.com${withSlash(cleanPath)}`;
   }
-  return envUrl || "https://find-and-bind-be.onrender.com/api/";
+  return envUrl ? withSlash(envUrl) : "https://find-and-bind-be.onrender.com/api/";
 };
 
 const BASE_URL = getBaseUrl();

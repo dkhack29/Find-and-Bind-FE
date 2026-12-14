@@ -5,6 +5,7 @@ const controller = Object.freeze({
   Itinerary: "Itinerary",
   Location: "Location",
   Review: "Review",
+  Role: "Role",
 });
 
 export default controller;

@@ -29,6 +29,15 @@ export function getRolesFromToken(token?: string | null): string[] {
   return raw ? [String(raw)] : [];
 }
 
+/** Danh sách permission claim ("Permission:Role.View", ...) nhúng trong JWT. */
+export function getPermissionsFromToken(token?: string | null): string[] {
+  const payload = decodeJwtPayload(token);
+  if (!payload) return [];
+  const raw = payload['permission'];
+  if (Array.isArray(raw)) return raw.map(String);
+  return raw ? [String(raw)] : [];
+}
+
 /**
  * Role chỉ để ẩn/hiện UI. Quyền thật PHẢI do BE kiểm tra ([Authorize(Roles = ...)]).
  */

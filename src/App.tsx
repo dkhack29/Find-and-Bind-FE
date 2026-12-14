@@ -23,6 +23,12 @@ import Profile from "./pages/Profile";
 import CaseTracking from "./pages/CaseTracking";
 import AdminDispatchConsole from "./pages/AdminDispatchConsole";
 import AdminPoiConsole from "./pages/AdminPoiConsole";
+import AdminHub from "./pages/admin/AdminHub";
+import AdminRoleManagement from "./pages/admin/AdminRoleManagement";
+import AdminRolePermissions from "./pages/admin/AdminRolePermissions";
+import AdminUserRoles from "./pages/admin/AdminUserRoles";
+import AdminCategoryManagement from "./pages/admin/AdminCategoryManagement";
+import AdminLocationManagement from "./pages/admin/AdminLocationManagement";
 
 import { setNavigator } from "./shared/helper/callApi";
 
@@ -54,8 +60,8 @@ function MainLayout() {
     pathname === "/plan/new" ||
     pathname.startsWith("/plan/detail/") ||
     pathname === "/profile/cases" ||
-    pathname === "/admin/dispatch" ||
-    pathname === "/admin/poi";
+    pathname === "/admin" ||
+    pathname.startsWith("/admin/");
 
   const shouldHideNav =
     isSubRoute ||
@@ -125,6 +131,21 @@ function MainLayout() {
                   element={<AdminDispatchConsole />}
                 />
                 <Route path="/admin/poi" element={<AdminPoiConsole />} />
+                <Route path="/admin" element={<AdminHub />} />
+                <Route path="/admin/roles" element={<AdminRoleManagement />} />
+                <Route
+                  path="/admin/roles/:id/permissions"
+                  element={<AdminRolePermissions />}
+                />
+                <Route path="/admin/users" element={<AdminUserRoles />} />
+                <Route
+                  path="/admin/categories"
+                  element={<AdminCategoryManagement />}
+                />
+                <Route
+                  path="/admin/locations"
+                  element={<AdminLocationManagement />}
+                />
               </Routes>
             </div>
           )}

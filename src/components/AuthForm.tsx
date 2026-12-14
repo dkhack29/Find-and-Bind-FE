@@ -495,17 +495,6 @@ export default function AuthForm({ onSuccess }: { onSuccess?: () => void }) {
 
   return (
     <div className="w-full max-w-md bg-white rounded-[32px] p-5 sm:p-6 shadow-soft border border-slate-100 relative overflow-hidden">
-      {/* Top back button */}
-      <button
-        type="button"
-        onClick={() => navigate(-1)}
-        className="absolute top-4 left-4 w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 active:scale-95 flex items-center justify-center text-slate-600 transition-colors z-20 cursor-pointer shadow-sm"
-        title="Quay lại"
-        aria-label="Quay lại"
-      >
-        <ChevronLeft size={18} />
-      </button>
-      
       {/* Header section */}
       {mode !== 'otp' && mode !== 'forgot' && (
         <div className="text-center mb-6">

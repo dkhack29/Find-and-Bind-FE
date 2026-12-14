@@ -13,6 +13,19 @@ import { userService } from '@/services/user/userApi';
 import { reviewService } from '@/services/review/reviewApi';
 import AddPlaceModal from '../components/AddPlaceModal';
 import AuthForm from '../components/AuthForm';
+import { PERMISSIONS, usePermissions } from '@/shared/helper/permission';
+
+const ADMIN_CENTER_PERMISSIONS = [
+  PERMISSIONS.RoleView,
+  PERMISSIONS.RoleViewUserRoles,
+  PERMISSIONS.RoleAssignToUser,
+  PERMISSIONS.CategoryCreate,
+  PERMISSIONS.CategoryUpdate,
+  PERMISSIONS.CategoryDelete,
+  PERMISSIONS.LocationCreate,
+  PERMISSIONS.LocationUpdate,
+  PERMISSIONS.LocationDelete,
+];
 
 export default function Profile() {
   const { 
@@ -30,6 +43,7 @@ export default function Profile() {
     verifyEkycL3,
     showToast
   } = useAppContext();
+  const { canAny: canAnyPermission } = usePermissions();
 
   const [myReviewsList, setMyReviewsList] = useState<any[]>([]);
   const location = useLocation();
@@ -301,15 +315,8 @@ export default function Profile() {
             Đăng nhập / Đăng ký
           </h2>
 
-          <button
-            type="button"
-            onClick={handleClose}
-            className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center active:scale-95 transition-all cursor-pointer shadow-2xs"
-            title="Đóng / Về bản đồ"
-            aria-label="Đóng"
-          >
-            <X size={18} />
-          </button>
+          {/* Giữ cân đối bố cục để tiêu đề nằm giữa */}
+          <div className="w-[88px]" aria-hidden="true" />
         </div>
 
         <div className="w-full flex-1 flex items-center justify-center p-4 pb-44">
@@ -1025,6 +1032,16 @@ export default function Profile() {
                 <div className="flex items-center gap-3 text-slate-700 font-medium text-sm">
                   <div className="w-10 h-10 rounded-full bg-amber-50 flex items-center justify-center text-amber-600"><Shield size={18}/></div>
                   Console Điều phối (Mod)
+                </div>
+                <div className="text-slate-300 font-black px-2">&rsaquo;</div>
+              </div>
+            )}
+
+            {canAnyPermission(ADMIN_CENTER_PERMISSIONS) && (
+              <div onClick={() => navigate('/admin')} className="bg-white px-5 py-4 rounded-[20px] flex justify-between items-center shadow-sm border border-slate-100 cursor-pointer hover:border-indigo-100 transition-colors">
+                <div className="flex items-center gap-3 text-slate-700 font-medium text-sm">
+                  <div className="w-10 h-10 rounded-full bg-indigo-50 flex items-center justify-center text-indigo-600"><ShieldCheck size={18}/></div>
+                  Trung tâm quản trị
                 </div>
                 <div className="text-slate-300 font-black px-2">&rsaquo;</div>
               </div>
